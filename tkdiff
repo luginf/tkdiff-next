@@ -11316,6 +11316,12 @@ proc tildChk {fnam result canon} {
     upvar $result resptr $canon canptr   ;# point OUR locals AT callers Vars
 
     # INITIALIZATIONS:
+    # A file which exists is taken as it is, even if its name looks like a pattern
+    if {[string index $fnam 0] ne "~" && $fnam ne "" && [file exists $fnam]} {
+        set resptr 1
+        set canptr $fnam
+        return 0
+    }
     set D  -1 ;# Local master-Dbg authorizer (in case parse issues arise later)
     # Presume V8 will NOT find a literal-tilde usage (until proven otherwise)
     set V8plainT 0
@@ -11384,7 +11390,10 @@ proc tildChk {fnam result canon} {
         # (above checks for POSSIBILITY of a V8 plain-tilde filesystem NAME
 
         if {$tcl_version < 9.0} {
-            if {$Err}  {set newf1 [glob -n "./$f1"]}  {set newf1 [glob -n $f1]}
+            # An unmatched brace makes glob fail on the first fragment alone
+            if {[catch {glob -n [expr {$Err ? "./$f1" : "$f1"}]} newf1]} {
+                set newf1 $f1
+            }
             Dbg {Default V8 1st Frag newf1($newf1) to later update canon} \
             $D " + + + : "
         }
@@ -11719,6 +11728,8 @@ proc scm-updat {subcmd wdg val {limit 0}} {
                      $W(2) configure -bg Tomato
             } elseif {$ndx in {1 2}} { $W(2) configure -bg [$W(1) cget -bg] }
 
+            set val [fk-unwrap $val]
+
             # (An exotic bit of actual state-machine name PARSING happens here)
             #   1. Leading tilde IMPLYS a file (over possibility of a URL)
             #   2. URLs become recognized once we can see ':/' in WIDGET-val
@@ -11824,7 +11835,11 @@ proc scm-updat {subcmd wdg val {limit 0}} {
             # OR empty. Provided such syntax WILL result in a SINGLE entity,
             # REPLACE any GLOB syntax by REWRITING 'val' with its expansion
             if {$val != "" && ![string match {*://*} $val] \
-            &&  $fexist == 1}     { set val [glob -n $val] }
+            &&  $fexist == 1}     {
+                if {[file exists $val]} {
+                    set val [list $val]
+                } { set val [glob -n $val] }
+            }
 
             # EntryBox contents EXISTS (or is empty) - recheck SCM choice status?
             #   (N.B> Simply NOT when/where/how Ancestor finds its SCM)
@@ -19135,6 +19150,16 @@ proc fk-title {} {
     set title "$g(name) $g(version)"
     if {[llength $names]} { append title " - modified: [join $names {, }]" }
     wm title . $title
+}
+
+# The name between braces or quotes, when that is the file which exists
+proc fk-unwrap {name} {
+    if {![file exists $name]
+            && [regexp {^\s*(?:\{(.*)\}|'(.*)'|"(.*)")\s*$} $name -> a b c]
+            && [file exists $a$b$c]} {
+        return $a$b$c
+    }
+    return $name
 }
 
 ###############################################################################
