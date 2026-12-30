@@ -12,6 +12,9 @@ exec wish "$0" -- ${1+"$@"}
 # Copyright (C) 2004-2025 by Dorothy Robinson ("dorothyr")
 # Copyright (C) 2017-2025 by Michael-M ("vampm")
 #
+# Modified version (2026): word wrap, editing in the panes, merge arrows.
+# The additions are in the section "Fork additions", near the end.
+#
 # TkDiff Home Page: http://sourceforge.net/p/tkdiff/
 #
 # Usage:  see "tkdiff -h" or "tkdiff --help"
@@ -478,6 +481,9 @@ proc fatal-error {msg} {
 proc do-exit {{returncode {}}} {
     global g w ASYNc
 
+    # A quit asked by the user must not lose changes
+    if {$returncode == {} && [info exists ::fk(undo)] && ![fk-confirm-exit]} return
+
     # During pgm startup, we MAY have built the status window just to let the
     # user know we are talking to a SCM server that MIGHT experience network
     # latency - so if that window exists (but OTHER windows do not) and we are
@@ -641,6 +647,7 @@ foreach {key val desc} [subst {
     showlineview      0                   {Show current line comparison window}
     showln            1                                     {Show line numbers}
     showmap           1                           {Show graphical map of diffs}
+    fkWrap            1                           {Wrap long lines}
     syncscroll        1                                {Synchronize scrollbars}
     tabstops          8                                             {Tab stops}
     tagcbs            0                                 {Highlight change bars}
@@ -1614,6 +1621,8 @@ proc plot-line-info {side args} {
         # Stops when we walk beyond the visible range of the Text widget lines,
         # -OR- we discover the EXTRA "last line" at the bottom of the widget
         set LastLnum [file rootname [$w(${side}Text) index end-1lines]]
+        if {$Lnum < $LastLnum
+                && [$w(${side}Text) dlineinfo $Lnum.0] eq ""} { incr Lnum }
         while {[llength [set dline [$w(${side}Text) dlineinfo $Lnum.0]]] > 0} {
             if {$Lnum == $LastLnum} {break} ;# ignore extra last line
 
@@ -1722,6 +1731,7 @@ proc plot-line-info {side args} {
 
             incr Lnum
         }
+        fk-schedule-arrows
     }
 }
 
@@ -4301,7 +4311,7 @@ proc build-client {} {
     grid $w(LeftLabel)   -row 0 -column 0 -sticky ew
     grid $w(RightLabel)  -row 0 -column 2 -sticky ew
     grid $leftFrame      -row 1 -column 0 -sticky nsew  -rowspan 2
-    grid $w(map)         -row 1 -column 1 -sticky ns
+    grid $w(map)         -row 1 -column 3 -sticky ns
     grid $w(client).grip -row 2 -column 1
     grid $rightFrame     -row 1 -column 2 -sticky nsew  -rowspan 2
     grid $w(BottomText)  -row 3 -column 0 -sticky ew -columnspan 4
@@ -4398,6 +4408,10 @@ set textROfcn {
 
     lassign $args a1 a2 a3 a4 ;# (to inspect upto first 4 args OF cmd)
     set result {}
+
+    if {$cmd in {insert delete replace} && [string match {.client.[rl]*.text} $This]} {
+        return [fk-edit $This $cmd {*}$args]
+    }
 
     # Read-Only support:
     # Content modifications are DISALLOWED unless done with OUR "synonyms"...
@@ -8406,7 +8420,7 @@ proc do-show-map {{showMap {}}} {
     }
 
     if {$opts(showmap)} {
-        grid $w(map) -row 1 -column 1 -stick ns
+        grid $w(map) -row 1 -column 3 -stick ns
     } else {
         grid forget $w(map)
     }
@@ -9754,7 +9768,8 @@ proc mark-diffs {{rmvrpl {}}} {
             # for re-config WHEN any "inline diff" prefs (and/or data) changes.
             # N.B> APPEND (by INSERT 'end+1indice') incase final LINE.0 *IS* NL
             if {$pad($i) > 0} {
-                $wdg($i) INSERT $e(1).end+1indice [string repeat "\n" $pad($i)]
+                set at [expr {$e(1) ? "$e(1).end+1indice" : "1.0"}]
+                $wdg($i) INSERT $at [string repeat "\n" $pad($i)] fkpad
             }
             # (of course, only REAL "chg" hunks EVER need skew compensation)
             if {"$type" == "c"} {
@@ -9908,13 +9923,17 @@ proc remark-diffs {} {
 
     # finally, re-establish the current diff
     set g(currdiff) [set-dtags [hunk-id $g(pos)] currtag]
+    fk-schedule-refresh
 }
 
 ###############################################################################
 # Update Skew correction (Re possibly LARGER 'inline' FONT usage) on given hunk
 ###############################################################################
 proc de-skew-hunk {hID} {
-    global g w
+    global g w opts
+
+    # With wrapped lines, every line is aligned by fk-refresh
+    if {$opts(fkWrap)} { fk-schedule-refresh ; return }
 
     # Get current skew value (either Left or Right) for DESIGNATED hunk
     #   (so it can be SUBTRACTED from our measurement)
@@ -10089,23 +10108,18 @@ proc rediff {} {
             # if it fails: finfo(pth,$ndx) will LIKELY be an empty tmpfile
             if {"" != [set msg [scm-chkget $ndx]]} {popmsg "$msg"}
         }
-        if {[catch {set hndl [open "$finfo(pth,$ndx)" r]}]} {
+        if {[catch {fk-load $LR $finfo(pth,$ndx)} content]} {
             fatal-error "Failed to open file: $finfo(pth,$ndx)"
-        } else {fconfigure $hndl -translation \
-            [expr {"$::tcl_platform(platform)" == "windows" ? "crlf" : "lf"}]}
-        # PREVENT V9.x from throwing 'encoding' errors
-        if {$::tcl_version >= 9.0} { fconfigure $hndl -profile tcl8 }
-        $w(${LR}Text) REPLACE 1.0 end [read $hndl]
+        }
+        $w(${LR}Text) REPLACE 1.0 end $content
         # Must also replace the merge window contents (w/Left contents)
         if {$LR == "Left"} {
-            seek $hndl 0 start ;# Rewind the Left file
             catch { $w(mergeText) mark unset [$w(mergeText) mark names] }
-            $w(mergeText) REPLACE 1.0 end [read $hndl]
+            $w(mergeText) REPLACE 1.0 end $content
             if {![regexp {\.0$} [$w(mergeText) index "end-1lines lineend"]]} {
                 $w(mergeText) INSERT end "\n"
             }
         }
-        close $hndl
         set lines [file rootname [$w(${LR}Text) index end-1lines]]
         set g(lnumDigits) [max [string length "$lines"] $g(lnumDigits)]
     }
@@ -10118,7 +10132,9 @@ proc rediff {} {
 
     # Diff the two files and store the summary lines into 'g(diff)'
     set cmd $opts(diffcmd)
-    lappend cmd $finfo(pth,$i) $finfo(pth,$j)
+    set diffpath($i) [fk-diffpath $finfo(pth,$i) $i]
+    set diffpath($j) [fk-diffpath $finfo(pth,$j) $j]
+    lappend cmd $diffpath($i) $diffpath($j)
 
     show-status "Executing {$cmd}"
     lassign [run-command "$cmd"] diffOUT diffERR diffRC
@@ -10261,7 +10277,7 @@ proc rediff {} {
             if ($NDX) {
                 # In 3-way merge - we diff EACH file "from" the ancestor
                 set cmd $opts(diffcmd)
-                lappend cmd $finfo(apth,$pairnum) $finfo(pth,$NDX)
+                lappend cmd $finfo(apth,$pairnum) $diffpath($NDX)
 
                 show-status "Executing {$cmd}"
                 lassign [run-command "$cmd"] diffOUT diffERR RC;#NOT diffRC
@@ -10673,7 +10689,7 @@ proc rediff {} {
             } { set Statmsg "Files are identical" }
         }
         eval after idle {show-status "{$Statmsg}"}
-    } else { move first 0 1 }
+    } elseif {![info exists ::fk(keep)]} { move first 0 1 }
     # NEEDED update-display should be handled by caller
 }
 
@@ -11075,6 +11091,7 @@ proc main {} {
     set g(startPhase) 1
 
     create-display
+    fk-setup
 
     # Evaluate any custom code the user MAY have provided
     if { [string trim $opts(customCode)] != {}} {
@@ -18905,6 +18922,593 @@ image create bitmap arroWr -data {
 }
 
 ###############################################################################
+
+###############################################################################
+# Fork additions: word wrap, editing in the panes, merge arrows
+#
+# The widgets hold the file text PLUS the blank padding lines which TkDiff adds
+# to align both sides. Padding newlines carry the 'fkpad' tag, so that the text
+# of a file is always "everything which is not fkpad".
+###############################################################################
+array set fk {
+    undo {} redo {} lastkind {} lasttime 0
+    rediffId {} refreshId {} arrowsId {}
+}
+
+# Text of one side without padding, optionally between two widget indices
+proc fk-real {side {from 1.0} {to end-1c}} {
+    global w
+    set t $w(${side}Text)_
+    set pos [$t index $from]
+    set to [$t index $to]
+    set text ""
+    foreach {a b} [$t tag ranges fkpad] {
+        if {[$t compare $b <= $pos]} continue
+        if {[$t compare $a >= $to]} break
+        if {[$t compare $pos < $a]} { append text [$t get $pos $a] }
+        set pos $b
+    }
+    if {[$t compare $pos < $to]} { append text [$t get $pos $to] }
+    return $text
+}
+
+# Widget index of a position counted in characters of the file text
+proc fk-index {side offset} {
+    global w
+    set t $w(${side}Text)_
+    set pos 1.0
+    foreach {a b} [$t tag ranges fkpad] {
+        set n [string length [$t get $pos $a]]
+        if {$offset < $n} break
+        incr offset -$n
+        set pos $b
+    }
+    return [$t index "$pos + $offset chars"]
+}
+
+###############################################################################
+# Files
+###############################################################################
+# Read a file into its buffer, unless it holds unsaved changes. Returns the text
+# for the widget: LF line ends, and a newline after the last line.
+proc fk-load {side path} {
+    global fk g
+    set fk(path,$side) $path
+    if {![info exists fk(dirty,$path)] || !$fk(dirty,$path)} {
+        set f [open $path rb]
+        set bytes [read $f]
+        close $f
+        # Keep the bytes of the file: what is not valid UTF-8 is read as Latin-1
+        set enc utf-8
+        set text [encoding convertfrom utf-8 $bytes]
+        if {[encoding convertto utf-8 $text] ne $bytes} {
+            set enc iso8859-1
+            set text [encoding convertfrom iso8859-1 $bytes]
+        }
+        set crlf [expr {[regexp -all {\r\n} $text] > 0
+                && [regexp -all {\r\n} $text] == [regexp -all {\n} $text]}]
+        if {$crlf} { set text [string map [list \r\n \n] $text] }
+        set nofinal [expr {$text ne "" && [string index $text end] ne "\n"}]
+        if {$nofinal} { append text \n }
+        set fk(buf,$path) $text
+        set fk(saved,$path) $text
+        set fk(dirty,$path) 0
+        set fk(enc,$path) $enc
+        set fk(crlf,$path) $crlf
+        set fk(nofinal,$path) $nofinal
+        set fk(mtime,$path) [file mtime $path]
+        # Version control and conflict halves are temporary files: read only
+        set fk(editable,$path) [expr {[file writable $path]
+                && [string first \0 $bytes] < 0
+                && !([info exists g(tempfiles)] && $path in $g(tempfiles))}]
+    }
+    return $fk(buf,$path)
+}
+
+# The buffer as it would be written to disk
+proc fk-bytes {path} {
+    global fk
+    set text $fk(buf,$path)
+    if {$fk(nofinal,$path) && [string index $text end] eq "\n"} {
+        set text [string range $text 0 end-1]
+    }
+    if {$fk(crlf,$path)} { set text [string map [list \n \r\n] $text] }
+    return [encoding convertto $fk(enc,$path) $text]
+}
+
+# File to give to diff for a side: the file itself, or a copy of unsaved text
+proc fk-diffpath {path n} {
+    global fk
+    if {![info exists fk(dirty,$path)] || !$fk(dirty,$path)} { return $path }
+    set tmp [tmpfile fk$n]
+    set f [open $tmp wb]
+    puts -nonewline $f [fk-bytes $path]
+    close $f
+    return $tmp
+}
+
+proc fk-dirty-paths {} {
+    global fk
+    set result {}
+    foreach {key value} [array get fk dirty,*] {
+        if {$value} { lappend result [string range $key 6 end] }
+    }
+    return $result
+}
+
+proc fk-save-path {path} {
+    global fk g
+    if {[file exists $path] && [file mtime $path] != $fk(mtime,$path)} {
+        set answer [tk_messageBox -type yesno -icon warning -title $g(name) \
+            -message "[file tail $path] has changed on disk since it was read.\
+                      \nOverwrite it?"]
+        if {$answer ne "yes"} { return 0 }
+    }
+    set bytes [fk-bytes $path]
+    if {$fk(enc,$path) eq "iso8859-1"
+            && [regexp {[^\u0000-\u00ff]} $fk(buf,$path)]} {
+        tk_messageBox -icon error -title $g(name) \
+            -message "[file tail $path] is not a UTF-8 file, and the new text\
+                      has characters which Latin-1 cannot hold. Not saved."
+        return 0
+    }
+    # Write in place, to keep the permissions and links of the file
+    if {[catch {
+        set f [open $path wb]
+        puts -nonewline $f $bytes
+        close $f
+    } error]} {
+        tk_messageBox -icon error -title $g(name) -message "Not saved: $error"
+        return 0
+    }
+    set fk(saved,$path) $fk(buf,$path)
+    set fk(dirty,$path) 0
+    set fk(mtime,$path) [file mtime $path]
+    return 1
+}
+
+proc fk-save {} {
+    set names {}
+    foreach path [fk-dirty-paths] {
+        if {[fk-save-path $path]} { lappend names [file tail $path] }
+    }
+    fk-title
+    if {[llength $names]} { show-status "Saved [join $names {, }]" }
+}
+
+# Called before leaving. Returns false to stay
+proc fk-confirm-exit {} {
+    global g
+    set paths [fk-dirty-paths]
+    if {![llength $paths]} { return 1 }
+    set names {}
+    foreach path $paths { lappend names [file tail $path] }
+    switch [tk_messageBox -type yesnocancel -icon question -title $g(name) \
+            -message "Save the changes to [join $names {, }]?"] {
+        yes { fk-save ; return [expr {![llength [fk-dirty-paths]]}] }
+        no  { return 1 }
+        default { return 0 }
+    }
+}
+
+proc fk-title {} {
+    global g
+    set names {}
+    foreach path [fk-dirty-paths] { lappend names [file tail $path] }
+    set title "$g(name) $g(version)"
+    if {[llength $names]} { append title " - modified: [join $names {, }]" }
+    wm title . $title
+}
+
+###############################################################################
+# Editing
+###############################################################################
+proc fk-side {widget} {
+    return [expr {[string match *left* $widget] ? "Left" : "Right"}]
+}
+
+# Is this index on an empty padding line?
+proc fk-on-padding {t index} {
+    expr {"fkpad" in [$t tag names $index] && [$t compare $index == "$index linestart"]}
+}
+
+proc fk-snapshot {side kind} {
+    global fk
+    set now [clock milliseconds]
+    if {$kind eq "block" || $kind ne $fk(lastkind) || $now - $fk(lasttime) > 1000} {
+        lappend fk(undo) [fk-state $side]
+        set fk(undo) [lrange $fk(undo) end-199 end]
+        set fk(redo) {}
+    }
+    set fk(lastkind) $kind
+    set fk(lasttime) $now
+}
+
+proc fk-state {side} {
+    global fk w
+    set path $fk(path,$side)
+    return [list $side $path $fk(buf,$path) \
+        [string length [fk-real $side 1.0 insert]]]
+}
+
+# The class bindings of the two main Text widgets end up here
+proc fk-edit {widget cmd args} {
+    global fk w
+    set side [fk-side $widget]
+    if {![info exists fk(path,$side)] || !$fk(editable,$fk(path,$side))} {
+        show-status "This side is read only"
+        return
+    }
+    set t $w(${side}Text)_
+    switch $cmd {
+        insert {
+            set chars ""
+            foreach {c tags} [lrange $args 1 end] { append chars $c }
+            fk-insert $side [lindex $args 0] $chars
+        }
+        delete {
+            fk-delete $side {*}[lrange $args 0 1]
+        }
+        replace {
+            set start [$t index [lindex $args 0]]
+            fk-delete $side $start [lindex $args 1]
+            set chars ""
+            foreach {c tags} [lrange $args 2 end] { append chars $c }
+            fk-insert $side $start $chars
+        }
+    }
+    $w(${side}Text) ALLOW see 1
+    $w(${side}Text) see insert
+    return
+}
+
+proc fk-insert {side index chars} {
+    global w
+    if {$chars eq ""} return
+    set t $w(${side}Text)_
+    set index [$t index $index]
+    if {[$t compare $index > end-1c]} { set index [$t index end-1c] }
+    fk-snapshot $side [expr {[string length $chars] == 1 && $chars ne "\n" ? "type" : "block"}]
+    # Typing on a padding line creates a real line there
+    set added 0
+    if {[fk-on-padding $t $index] && [string index $chars end] ne "\n"} {
+        append chars \n
+        set added 1
+    }
+    set atCursor [$t compare $index == insert]
+    $t insert $index $chars {}
+    if {$added && $atCursor} { $t mark set insert "insert - 1 chars" }
+    fk-changed $side
+}
+
+proc fk-delete {side first {last {}}} {
+    global w
+    set t $w(${side}Text)_
+    set first [$t index $first]
+    set last [$t index [expr {$last eq "" ? "$first + 1 chars" : $last}]]
+    if {[$t compare $last > end-1c]} { set last [$t index end-1c] }
+    if {[$t compare $first >= $last]} return
+    set single [$t compare $last == "$first + 1 chars"]
+    if {$single && "fkpad" in [$t tag names $first]} {
+        # Skip over padding, in the direction of the deletion
+        set step [expr {[$t compare $first < insert] ? "- 1 chars" : "+ 1 chars"}]
+        while {"fkpad" in [$t tag names $first]} {
+            set next [$t index "$first $step"]
+            if {$next eq $first || [$t compare $next >= end-1c]} return
+            set first $next
+        }
+        set last [$t index "$first + 1 chars"]
+    }
+    # Delete everything but the padding, from the end to keep indices valid
+    set ranges {}
+    set pos $first
+    foreach {a b} [$t tag ranges fkpad] {
+        if {[$t compare $b <= $pos]} continue
+        if {[$t compare $a >= $last]} break
+        if {[$t compare $pos < $a]} { lappend ranges [list $pos $a] }
+        set pos $b
+    }
+    if {[$t compare $pos < $last]} { lappend ranges [list $pos $last] }
+    if {![llength $ranges]} return
+    fk-snapshot $side [expr {$single ? "erase" : "block"}]
+    foreach range [lreverse $ranges] { $t delete {*}$range }
+    $t mark set insert [lindex $ranges 0 0]
+    fk-changed $side
+}
+
+# Take the widget text into the buffer, and compare again once typing pauses
+proc fk-changed {side} {
+    global fk
+    set path $fk(path,$side)
+    set fk(buf,$path) [fk-real $side]
+    set fk(dirty,$path) [expr {$fk(buf,$path) ne $fk(saved,$path)}]
+    fk-title
+    after cancel $fk(rediffId)
+    set fk(rediffId) [after 600 fk-rediff]
+    # The arrows belong to the previous comparison
+    fk-arrows-clear
+    fk-schedule-refresh
+}
+
+proc fk-focus-side {} {
+    return [expr {[focus] ne "" && [string match *left*text [focus]] ? "Left" : "Right"}]
+}
+
+# Compare again, staying at the same place
+proc fk-rediff {} {
+    global fk g w
+    after cancel $fk(rediffId)
+    set fk(rediffId) {}
+    set side [fk-focus-side]
+    set top [string length [fk-real $side 1.0 @0,0]]
+    set cursor(Left) [string length [fk-real Left 1.0 insert]]
+    set cursor(Right) [string length [fk-real Right 1.0 insert]]
+    set fk(keep) 1
+    do-diff
+    unset fk(keep)
+    fk-refresh
+    foreach s {Left Right} {
+        $w(${s}Text)_ mark set insert [fk-index $s $cursor($s)]
+    }
+    set topIndex [fk-index $side $top]
+    if {$g(count)} {
+        move [find-diff [file rootname $topIndex]] 0 0
+    }
+    update-display
+    $w(${side}Text) yview $topIndex
+    fk-title
+}
+
+proc fk-undo {{from undo} {to redo}} {
+    global fk w
+    if {![llength $fk($from)]} return
+    lassign [lindex $fk($from) end] side path text offset
+    set fk($from) [lrange $fk($from) 0 end-1]
+    if {$fk(path,$side) ne $path} return
+    lappend fk($to) [fk-state $side]
+    set fk(buf,$path) $text
+    set fk(dirty,$path) [expr {$text ne $fk(saved,$path)}]
+    set fk(lastkind) {}
+    fk-rediff
+    $w(${side}Text)_ mark set insert [fk-index $side $offset]
+    focus $w(${side}Text)
+    $w(${side}Text) ALLOW see 1
+    $w(${side}Text) see insert
+}
+
+proc fk-copy {widget} {
+    global w
+    set side [fk-side $widget]
+    set t $w(${side}Text)_
+    if {![llength [$t tag ranges sel]]} return
+    clipboard clear
+    clipboard append [fk-real $side sel.first sel.last]
+}
+
+proc fk-cut {widget} {
+    global w
+    set side [fk-side $widget]
+    if {![llength [$w(${side}Text)_ tag ranges sel]]} return
+    fk-copy $widget
+    $w(${side}Text) delete sel.first sel.last
+}
+
+###############################################################################
+# Merging one difference from one side to the other
+###############################################################################
+proc fk-merge {hID from} {
+    global fk g w
+    if {$fk(rediffId) ne "" || ![info exists g(scrInf,$hID)]} return
+    set to [expr {$from eq "Left" ? "Right" : "Left"}]
+    if {!$fk(editable,$fk(path,$to))} {
+        show-status "This side is read only"
+        return
+    }
+    lassign $g(scrInf,$hID) S E
+    set end "[expr {$E + 1}].0"
+    set block [fk-real $from $S.0 $end]
+    set t $w(${to}Text)_
+    fk-snapshot $to block
+    set fk(lasttime) 0
+    # Remove the real text of the target block, then put the source in place
+    if {[$t compare $end > end-1c]} { set end [$t index end-1c] }
+    set old [fk-real $to $S.0 $end]
+    if {$old ne ""} {
+        set offset [string length [fk-real $to 1.0 $S.0]]
+        set stop [fk-index $to [expr {$offset + [string length $old]}]]
+        $t delete $S.0 $stop
+    }
+    $t insert $S.0 $block {}
+    fk-changed $to
+    fk-rediff
+}
+
+proc fk-merge-current {from} {
+    global g
+    if {$g(count)} { fk-merge [hunk-id $g(pos)] $from }
+}
+
+###############################################################################
+# Word wrap, alignment and arrows
+###############################################################################
+proc fk-schedule-refresh {{delay 30}} {
+    global fk
+    after cancel $fk(refreshId)
+    set fk(refreshId) [after $delay fk-refresh]
+}
+
+# Give each pair of lines the same height, whatever the wrapping
+proc fk-refresh {} {
+    global fk g w opts
+    after cancel $fk(refreshId)
+    if {![info exists w(LeftText)] || !$g(startPhase)} return
+    # Each tag change would otherwise redraw the line numbers
+    set phase $g(startPhase)
+    set g(startPhase) 1
+    set wrap [expr {$opts(fkWrap) ? "word" : "none"}]
+    foreach side {Left Right} {
+        set t $w(${side}Text)_
+        $t configure -wrap $wrap
+        foreach tag [$t tag names] {
+            if {[string match fkalign* $tag]} { $t tag delete $tag }
+            if {$opts(fkWrap) && [string match vL* $tag]} {
+                $t tag configure $tag -spacing3 0
+            }
+        }
+    }
+    if {$opts(fkWrap) && [winfo ismapped $w(LeftText)]} {
+        set l $w(LeftText)_
+        set r $w(RightText)_
+        $l sync
+        $r sync
+        set last [expr {min([file rootname [$l index end-1c]],
+                            [file rootname [$r index end-1c]])}]
+        for {set i 1} {$i <= $last} {incr i} {
+            set next "[expr {$i + 1}].0"
+            set hl [$l count -ypixels $i.0 $next]
+            set hr [$r count -ypixels $i.0 $next]
+            if {$hl < $hr} {
+                lappend add(Left,[expr {$hr - $hl}]) $i.0 $next
+            } elseif {$hr < $hl} {
+                lappend add(Right,[expr {$hl - $hr}]) $i.0 $next
+            }
+        }
+        foreach {key ranges} [array get add] {
+            lassign [split $key ,] side px
+            set t $w(${side}Text)_
+            $t tag configure fkalign$px -spacing3 $px
+            $t tag raise fkalign$px
+            $t tag add fkalign$px {*}$ranges
+        }
+    }
+    set g(startPhase) $phase
+    plot-line-info Left
+    plot-line-info Right
+    fk-schedule-arrows
+}
+
+proc fk-schedule-arrows {} {
+    global fk
+    after cancel $fk(arrowsId)
+    set fk(arrowsId) [after idle fk-arrows]
+}
+
+proc fk-arrows-clear {} {
+    global w
+    after cancel $::fk(arrowsId)
+    if {[winfo exists $w(client).fkgutter]} { $w(client).fkgutter delete all }
+}
+
+# The neutral column between the panes: to the right arrows against the left
+# pane, to the left arrows against the right pane
+proc fk-arrows {} {
+    global fk g w
+    set c $w(client).fkgutter
+    if {![winfo exists $c]} return
+    $c delete all
+    if {$g(startPhase) < 2 || $fk(rediffId) ne ""} return
+    set width [winfo width $c]
+    $c create line [expr {$width / 2}] 0 [expr {$width / 2}] [winfo height $c] \
+        -fill gray70
+    set n 0
+    foreach hID $g(diff) {
+        lassign $g(scrInf,$hID) S E padLeft - - padRight
+        foreach {side other pad x} [list \
+                Left Right $padLeft [expr {$width / 4}] \
+                Right Left $padRight [expr {3 * $width / 4}]] {
+            if {$E - $S + 1 <= $pad || !$fk(editable,$fk(path,$other))} continue
+            set t $w(${side}Text)_
+            set top [$t index @0,0]
+            set line $S.0
+            # A difference which starts above the view keeps its arrow on top
+            if {[$t compare $line < $top] && [$t compare "$E.0 lineend" >= $top]} {
+                set line $top
+            }
+            set box [$t dlineinfo $line]
+            if {$box eq ""} continue
+            lassign $box - y - height
+            set y [expr {$y + $height / 2 + [winfo rooty $w(${side}Text)] - [winfo rooty $c]}]
+            set tag arrow[incr n]
+            $c create rectangle [expr {$x - 9}] [expr {$y - 8}] \
+                [expr {$x + 9}] [expr {$y + 8}] -outline gray60 -fill white \
+                -tags [list $tag $tag-box]
+            set dir [expr {$side eq "Left" ? 1 : -1}]
+            $c create line [expr {$x - 6 * $dir}] $y [expr {$x + 6 * $dir}] $y \
+                -arrow last -width 2 -tags [list $tag arrow from$side]
+            $c bind $tag <Enter> [list $c itemconfigure $tag-box -fill #cde4ff]
+            $c bind $tag <Leave> [list $c itemconfigure $tag-box -fill white]
+            $c bind $tag <ButtonRelease-1> [list after idle [list fk-merge $hID $side]]
+        }
+    }
+}
+
+proc fk-toggle-wrap {} {
+    global fk g w
+    set top [fk-real [fk-focus-side] 1.0 @0,0]
+    fk-refresh
+    $w([fk-focus-side]Text) yview [fk-index [fk-focus-side] [string length $top]]
+}
+
+###############################################################################
+# Installation, once the windows exist
+###############################################################################
+proc fk-bindings {} {
+    global w opts
+    foreach side {Left Right} {
+        set t $w(${side}Text)
+        # Without the toplevel and 'all' tags, letters are typed, not commands
+        bindtags $t [list $t FkEdit Text]
+        # ... and neither are the keys which TkDiff binds on the panes themselves
+        bind $t <Return> {}
+        bind $t $opts(genEdit) {}
+        bind $t <Double-1> {}   ;# selects a word, as in any editor
+    }
+}
+
+proc fk-setup {} {
+    global g w opts
+
+    canvas $w(client).fkgutter -width 46 -height 1 -highlightthickness 0 \
+        -borderwidth 0
+    grid $w(client).fkgutter -row 1 -column 1 -sticky ns
+    bind $w(client).fkgutter <Configure> fk-schedule-arrows
+
+    fk-bindings
+    foreach {event script} {
+        <<Copy>>          {fk-copy %W}
+        <<Cut>>           {fk-cut %W}
+        <<Undo>>          {fk-undo}
+        <<Redo>>          {fk-undo redo undo}
+        <Control-z>       {fk-undo}
+        <Control-y>       {fk-undo redo undo}
+        <Control-s>       {fk-save}
+        <Control-q>       {do-exit}
+        <Control-r>       {reCalcD user}
+        <Control-f>       {srch-text}
+        <Alt-Down>        {move 1}
+        <Alt-Up>          {move -1}
+        <Alt-Right>       {fk-merge-current Left}
+        <Alt-Left>        {fk-merge-current Right}
+    } {
+        bind FkEdit $event "$script ; break"
+    }
+    bind . <Control-s> fk-save
+
+    foreach side {Left Right} {
+        bind $w(${side}Text) <Configure> +fk-schedule-refresh\ 150
+    }
+
+    $w(fileMenu) insert 0 command -label "Save" -accelerator "Ctrl+S" \
+        -command fk-save
+    $w(editMenu) insert 0 command -label "Undo" -accelerator "Ctrl+Z" \
+        -command fk-undo
+    $w(editMenu) insert 1 command -label "Redo" -accelerator "Ctrl+Y" \
+        -command {fk-undo redo undo}
+    $w(viewMenu) insert 0 checkbutton -label "Wrap Lines" \
+        -variable opts(fkWrap) -command fk-toggle-wrap
+
+    after idle [list focus $w(RightText)]
+}
 
 # run the main proc
 main
