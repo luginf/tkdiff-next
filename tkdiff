@@ -13298,7 +13298,7 @@ proc iTT_PopUp {wid tiptxt} {
     wm overrideredirect .tooltips_wind 1
     wm geometry .tooltips_wind +$X+$Y
     label .tooltips_wind.l -text $tiptxt -border 1 -relief raised \
-      -background $opts(inform) -foreground $w(fgnd)
+      -background $opts(inform) -foreground black
     pack .tooltips_wind.l
 
     # make invisible

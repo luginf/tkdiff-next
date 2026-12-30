@@ -327,6 +327,14 @@ puts "1200 paragraphs, compare again: [expr {[lindex [time fk-rediff] 0] / 1000}
 [L] mark set insert 1.5
 puts "1200 paragraphs, one keystroke: [expr {[lindex [time {[L] insert insert z; update}] 0] / 1000}] ms"
 
+# --- Tooltips stay readable with a dark desktop theme -------------------------
+set normal $w(fgnd)
+set w(fgnd) white
+iTT_PopUp . "Move to Last Diff region"
+check "tooltip text is dark" [.tooltips_wind.l cget -foreground] black
+iTT_PopDown
+set w(fgnd) $normal
+
 # --- Leaving with changes asks first ---------------------------------------
 load "a\n" "a\n"
 [L] insert 1.0 z
