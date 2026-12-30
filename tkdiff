@@ -567,14 +567,14 @@ foreach {key val desc} [subst {
     autoSrch          0                 {Auto-search detected SCM when capable}
     bytetag       "-background $Pbyt -foreground white -underline 1"
                                       {Tag options for characters in line view}
-    chgtag        "-background $Pcht"     {Tag options for changed diff region}
+    chgtag        "-background #bdddff"     {Tag options for changed diff region}
     colorcbs          0               {Color change bars to match the diff map}
-    currtag       "-background $Pcur" {Tag options for the current diff region}
+    currtag       "-background #bdddff" {Tag options for the current diff region}
     customCode        {}                                                     {}
-    deltag        "-background $Pdel -font $bold"
+    deltag        "-background #d0ffa3"
                                           {Tag options for deleted diff region}
     diffcmd       "diff"                                         {Diff command}
-    difftag       "-background $Pdif"            {Tag options for diff regions}
+    difftag       "-background #bdddff"            {Tag options for diff regions}
     editor        ""                                {Program for editing files}
     egnCmd        "diff"                                             {Diff cmd}
     egnSrchCmd    "diff -r"                           {Diff recursive-srch cmd}
@@ -620,15 +620,15 @@ foreach {key val desc} [subst {
     ignoreRegexLn     0                {Suppress diffs of RegExp-matched lines}
     ignSuprs          0               {Utilize Engine suppresions when Diffing}
     inform        "$Pinf"                             {Informational highlight}
-    inlinetag     "-background $Pchm -font $bold"
+    inlinetag     "-background #8ac2ff"
                                {Tag options for diff region inline differences}
     inlSuprs      0                         {Designated suppression attributes}
-    instag        "-background $Pins -font $bold"
+    instag        "-background #d0ffa3"
                                          {Tag options for inserted diff region}
-    mapchg        "$Pchm"                               {Map color for changes}
-    mapdel        "$Pdel"                             {Map color for deletions}
-    mapins        "$Pins"                             {Map color for additions}
-    mapolp        "$Polp"                            {Map color for collisions}
+    mapchg        "#65b2ff"                               {Map color for changes}
+    mapdel        "#a5ff4c"                             {Map color for deletions}
+    mapins        "#a5ff4c"                             {Map color for additions}
+    mapolp        "#ff4f4c"                            {Map color for collisions}
     mrgLeft       "<Key-1>"                       {Mark CDR for Leftside Merge}
     mrgLtoR       "<Key-3>"                {Mark CDR for Left-then-Right Merge}
     mrgRght       "<Key-2>"                      {Mark CDR for Rightside Merge}
@@ -638,7 +638,7 @@ foreach {key val desc} [subst {
     navLast       "<l>"                          {Move CDR to Last Diff region}
     navNext       "<n>"                          {Move CDR to Next Diff region}
     navPrev       "<p>"                      {Move CDR to Previous Diff region}
-    overlaptag    "-background $Polp"     {Tag options for overlap diff region}
+    overlaptag    "-background #ffa5a3"     {Tag options for overlap diff region}
     predomMrg         1                              {Predominant merge choice}
     scmPrefer      {Auto Auto}                 {Prefer given SCM when detected}
     showcbs           1                                      {Show change bars}
@@ -8965,7 +8965,9 @@ proc set-dtags {hID newtag {oldtag ""} {setpos 0}} {
         add-tag $w(LeftText)  $newtag {} $S $E
         add-tag $w(RightText) $newtag {} $S $E
         add-tag $w(RightText) $coltag {} $S $E
+        add-tag $w(LeftText)  $coltag {} $S $E
     }
+    fk-current $S $E $coltag $newtag $oldtag
 
     if {[set full [diff-size $hID $g(merge$hID)]]} {
         # Merge must map 'difftag' into SIDE-SPECIFIC equivalent tags
@@ -19424,6 +19426,41 @@ proc fk-merge-current {from} {
 }
 
 ###############################################################################
+# Colours
+###############################################################################
+# As in Meld, the current difference is a lighter shade of its own colour
+proc fk-current {S E coltag newtag oldtag} {
+    global w
+    foreach side {Left Right} {
+        set t $w(${side}Text)_
+        if {$oldtag eq "currtag"} {
+            $t tag remove fkcurchg $S.0 $E.0+1lines
+            $t tag remove fkcurone $S.0 $E.0+1lines
+        }
+        if {$newtag eq "currtag"} {
+            set tag [expr {$coltag in {deltag instag} ? "fkcurone" : "fkcurchg"}]
+            $t tag add $tag $S.0 $E.0+1lines
+        }
+    }
+}
+
+proc fk-colors {} {
+    global w
+    foreach side {Left Right} {
+        set t $w(${side}Text)_
+        $t tag configure fkcurchg -background #deeeff
+        $t tag configure fkcurone -background #e7ffd1
+        # Below the changed words, above the colour of the difference
+        $t tag lower fkcurchg inlinetag
+        $t tag lower fkcurone inlinetag
+        # The blank lines which only align the two sides are not text
+        $t tag configure fkpad -background #eeeeee
+        $t tag raise fkpad
+        $t tag raise sel
+    }
+}
+
+###############################################################################
 # Word wrap, alignment and arrows
 ###############################################################################
 proc fk-schedule-refresh {{delay 30}} {
@@ -19566,14 +19603,16 @@ proc fk-setup {} {
     global g w opts
 
     canvas $w(client).fkgutter -width 46 -height 1 -highlightthickness 0 \
-        -borderwidth 0
+        -borderwidth 0 -background #f0f0f0
     grid $w(client).fkgutter -row 1 -column 1 -sticky ns
     bind $w(client).fkgutter <Configure> fk-schedule-arrows
 
     fk-bindings
+    fk-colors
     # Applying preferences configures the panes again, without wrapping
     trace add execution prefapply leave {apply {args {
         fk-bindings
+        fk-colors
         fk-schedule-refresh
     }}}
     foreach {event script} {
