@@ -2440,7 +2440,9 @@ proc CmdLn {} {
                     set fexist 0
 
                 # else SAFELY expand any POTENTIAL Glob-syntax into REAL NAME 
-                } { set path [glob -n $path] }
+                } elseif {![file exists $path]} {
+                    set path [lindex [glob -n $path] 0]
+                }
 
                 # But if FILE (not URL) actually wont exist, TkDiff needs the
                 # USER to Repair/Retry again. Arrange to make RetCode NEGATIVE

@@ -15,11 +15,14 @@ foreach {path text} [list $left "a\n" $right "b\n"] {
 }
 
 # What gets typed or pasted in the two fields
+# Variants "args" and "relative" give the files on the command line instead
 set variant [expr {[info exists env(VARIANT)] ? $env(VARIANT) : "plain"}]
 switch $variant {
     plain  { set in1 $left ; set in2 $right }
     braces { set in1 "{$left}" ; set in2 "{$right}" }
     quotes { set in1 "'$left'" ; set in2 "\"$right\"" }
+    args     { }
+    relative { }
     brackets {
         file rename $left [set left "$testdir/my folder/note \[1\] {a}.md"]
         set in1 $left ; set in2 $right
@@ -38,11 +41,18 @@ proc fill {} {
     update
     .newDiff.buttons.ok invoke
 }
-after 500 fill
+if {$variant ni {args relative}} { after 500 fill }
 after 20000 { puts "FAIL $::variant: timed out, $::errors"; exit 1 }
 
 set argv {}
-set argc 0
+if {$variant eq "args"} { set argv [list $left $right] }
+if {$variant eq "relative"} {
+    cd $testdir
+    set argv [list "my folder/[file tail $left]" "my folder/[file tail $right]"]
+}
+set argc [llength $argv]
+# A file not found opens a warning, then the "New Diff" window
+after 8000 { puts "FAIL $::variant: still waiting, windows: [winfo children .]"; exit 1 }
 source $here/../tkdiff
 
 after 1000 {set ::ready 1}
