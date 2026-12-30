@@ -7,6 +7,7 @@ Ajouts :
 - retour à la ligne, les deux côtés restant alignés (View > Wrap Lines) ;
 - saisie dans les deux panneaux, annuler (Ctrl+Z), rétablir (Ctrl+Y),
   enregistrer (Ctrl+S), demande de confirmation en quittant ;
+  la comparaison reprend dès que la saisie s'arrête ;
 - colonne neutre entre les panneaux avec des flèches pour copier un bloc
   d'un côté à l'autre.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env wish
 # Tests of the fork: xvfb-run -a wish tests/run.tcl
 set here [file dirname [file normalize [info script]]]
-set testdir [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] tkdiff-tests-[pid]]
+set testdir [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp/claude"}] tkdiff-tests-[pid]]
 file mkdir $testdir/home
 set env(HOME) $testdir/home
 set ::failures 0
@@ -23,7 +23,7 @@ write $testdir/r.txt "a\nb\n"
 set argv [list $testdir/l.txt $testdir/r.txt]
 set argc 2
 source $here/../tkdiff
-wm geometry . 1000x600
+wm geometry . 100x35
 rename tk_messageBox {}
 proc tk_messageBox {args} { lappend ::boxes $args; return yes }
 
@@ -31,7 +31,11 @@ proc settle {} { after 250 {set ::settled 1}; vwait ::settled; update }
 # Compare two new contents, dropping what the previous case left unsaved
 proc load {left right} {
     global testdir fk
+    after cancel $fk(rediffId)
+    set fk(rediffId) {}
+    array unset fk stale,*
     array unset fk dirty,*
+    wm geometry . 100x35
     set fk(undo) {}
     set fk(redo) {}
     write $testdir/l.txt $left
@@ -216,7 +220,7 @@ set right "title\nshort\nshort\n$long\nadded $long\nend\n"
 load $left $right
 check "wrapping is on" [[L] cget -wrap] word
 check "lines are aligned" [aligned] yes
-wm geometry . 700x600
+wm geometry . 70x35
 settle; settle
 check "aligned after resize" [aligned] yes
 set opts(fkWrap) 0
@@ -241,6 +245,87 @@ puts "align 5000 lines: [expr {[lindex $t 0] / 1000}] ms"
 set t [time fk-rediff]
 puts "compare again 5000 lines: [expr {[lindex $t 0] / 1000}] ms"
 check "large file aligned" [aligned] yes
+
+# --- Final newline ----------------------------------------------------------
+foreach {name left right} {
+    nl-only     "a\nb"    "a\nb\n"
+    nl-and-line "a\nb"    "a\nb\nc\n"
+    nl-added    "a\n"     "a\nb"
+} {
+    set left [subst -nocommands -novariables $left]
+    set right [subst -nocommands -novariables $right]
+    foreach {from to source target} [list Left Right l r Right Left r l] {
+        load $left $right
+        fk-merge [lindex $g(diff) 0] $from
+        settle
+        check "$name $from>$to: no difference left" $g(count) 0
+        fk-save
+        check "$name $from>$to: same bytes" [read_ $testdir/$target.txt] [read_ $testdir/$source.txt]
+        fk-undo
+        fk-save
+        check "$name $from>$to: undone" [list [read_ $testdir/l.txt] [read_ $testdir/r.txt]] [list $left $right]
+    }
+}
+
+# --- Temporary files do not pile up -----------------------------------------
+load "a\n" "b\n"
+set before [llength $g(tempfiles)]
+for {set i 0} {$i < 5} {incr i} { [L] insert 1.0 x; fk-rediff }
+check "one temporary file per side" [expr {[llength $g(tempfiles)] - $before <= 2}] 1
+
+# --- Both panes follow the cursor ---------------------------------------------
+set text ""
+for {set i 1} {$i <= 200} {incr i} { append text "line $i\n" }
+load $text "other\n$text"
+focus -force [L]
+update
+[L] mark set insert 1.0
+for {set i 0} {$i < 60} {incr i} { event generate [L] <KeyPress> -keysym Down -when now; update }
+settle
+check "the window has a normal size" [expr {[winfo height [L]] < 800}] 1
+check "cursor scrolled the left pane" [expr {[lindex [[L] yview] 0] > 0}] 1
+check "right pane follows" [[R] index @0,0] [[L] index @0,0]
+
+# --- Characters outside the basic plane ---------------------------------------
+set bytes [encoding convertto utf-8 "caf\u00e9 "]\xf0\x9f\x98\x80\n
+load $bytes "x\n"
+[L] insert 1.0 "\u00e9"
+fk-save
+check "emoji kept, typed e-acute in UTF-8" [read_ $testdir/l.txt] \xc3\xa9$bytes
+
+# --- Tab is a character ---------------------------------------------------------
+load "a\n" "a\n"
+focus -force [L]
+update
+[L] mark set insert 1.0
+event generate [L] <KeyPress> -keysym Tab -when now
+update
+check "Tab is inserted" [fk-real Left] "\ta\n"
+check "focus stays" [focus] [L]
+
+# --- Preferences, navigation on wrapped paragraphs ------------------------------
+set long [string repeat "a rather long paragraph of prose " 30]
+load "one\n$long\ntwo\n$long\n" "1\n$long\ntwo\n$long$long\n"
+prefapply
+settle; settle
+check "wrap survives Apply" [[L] cget -wrap] word
+check "aligned after Apply" [aligned] yes
+move 1
+settle
+check "aligned after next difference" [aligned] yes
+
+# --- Long prose: time of the work done while typing ------------------------------
+set para [string repeat "mot plus long " 29]
+set left ""; set right ""
+for {set i 1} {$i <= 1200} {incr i} {
+    append left "$i $para\n"
+    append right "$i $para[expr {$i % 100 ? "" : " fin"}]\n"
+}
+load $left $right
+puts "1200 paragraphs, full alignment: [expr {[lindex [time fk-refresh] 0] / 1000}] ms"
+puts "1200 paragraphs, compare again: [expr {[lindex [time fk-rediff] 0] / 1000}] ms"
+[L] mark set insert 1.5
+puts "1200 paragraphs, one keystroke: [expr {[lindex [time {[L] insert insert z; update}] 0] / 1000}] ms"
 
 # --- Leaving with changes asks first ---------------------------------------
 load "a\n" "a\n"
