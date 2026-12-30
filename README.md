@@ -1,107 +1,109 @@
 # tkdiff-next
 
-Version modifiée de [TkDiff 6.0](https://sourceforge.net/projects/tkdiff/),
-sous GPL v2 ou ultérieure (voir `LICENSE.txt`). Le README d'origine est dans
-`README.txt`. Il faut Tcl/Tk 8.6.5 ou plus récent et la commande `diff`.
+*[Version française](README.fr.md)*
+
+A modified version of [TkDiff 6.0](https://sourceforge.net/projects/tkdiff/),
+under GPL v2 or later (see `LICENSE.txt`). The original README is in
+`README.txt`. It needs Tcl/Tk 8.6.5 or later and the `diff` command.
 
 ```
-./tkdiff fichier1 fichier2
+./tkdiff file1 file2
 ```
 
-## Ce qui change
+## What changes
 
-- retour à la ligne, les deux côtés restant alignés (View > Wrap Lines) ;
-- saisie dans les deux panneaux, annuler (Ctrl+Z), rétablir (Ctrl+Y),
-  enregistrer (Ctrl+S), confirmation en quittant ;
-- la comparaison reprend dès que la saisie s'arrête ;
-- colonne neutre entre les panneaux avec des flèches pour copier un bloc
-  d'un côté à l'autre ;
-- couleurs par défaut proches de Meld ;
-- corrections : noms de fichiers contenant des espaces, des accolades ou des
-  crochets, et première ligne coupée quand l'autre côté ajoute du texte avant.
+- word wrap, with both sides staying aligned (View > Wrap Lines);
+- typing in both panes, undo (Ctrl+Z), redo (Ctrl+Y), save (Ctrl+S), and a
+  confirmation when quitting with unsaved changes;
+- the files are compared again as soon as typing pauses;
+- a neutral column between the panes, with arrows to copy a block from one side
+  to the other;
+- default colours close to Meld's;
+- fixes: file names containing spaces, braces or brackets, and the first line
+  being split when the other side adds text before it.
 
-Dans les panneaux, les touches à une lettre de TkDiff (`n`, `p`, `e`, etc.)
-servent à écrire. À la place : Alt+Haut / Alt+Bas (différence précédente /
-suivante), Alt+Droite / Alt+Gauche (copier la différence courante).
+In the panes, TkDiff's single-letter shortcuts (`n`, `p`, `e`, etc.) now type
+text. Use Alt+Up / Alt+Down (previous / next difference) and Alt+Right /
+Alt+Left (copy the current difference) instead.
 
-Les fichiers qui ne sont pas en UTF-8 sont lus et réécrits en Latin-1, les fins
-de ligne CRLF sont conservées, comme l'absence de saut de ligne final.
+Files which are not valid UTF-8 are read and written back as Latin-1. CRLF line
+ends are kept, and so is a missing final newline.
 
-## Limites connues
+## Known limitations
 
-- La miniature à droite peut se décaler avec de longs paragraphes.
-- Une sélection à la souris collée avec le bouton du milieu peut emporter les
-  lignes vides d'alignement ; Ctrl+C et Ctrl+V ne le font pas.
-- Deux fichiers qui ne diffèrent que par les fins de ligne ou l'encodage ne
-  peuvent pas être réconciliés par les flèches.
-- La fusion vers un troisième fichier oublie les choix à chaque nouvelle
-  comparaison. La comparaison à trois n'a pas été testée.
+- The overview map on the right can drift with long paragraphs.
+- A mouse selection pasted with the middle button may carry the blank alignment
+  lines; Ctrl+C and Ctrl+V do not.
+- The arrows cannot reconcile two files which differ only by line ends or
+  encoding.
+- Merging into a third file forgets the choices at each new comparison.
+  Three-way comparison has not been tested.
 
-## Performances
+## Performance
 
-Mesures de décembre 2026 sur une machine Linux à 4 cœurs et 16 Go : Meld 3.22.2,
-kdiff3 1.10.7, tkdiff-next, et une version modifiée (non publiée) de WinXMerge
+Measured in December 2026 on a 4-core Linux machine with 16 GB: Meld 3.22.2,
+kdiff3 1.10.7, tkdiff-next, and a modified (unpublished) version of WinXMerge
 0.59.
 
-### Temps avant affichage stable, médiane de 5 lancements
+### Time until the display is stable, median of 5 runs
 
 ```
-200 lignes (21 Ko)
-  WinXMerge   ██                                               0,38 s
-  tkdiff-next ██                                               0,51 s
-  kdiff3      ██                                               0,58 s
-  Meld        ██████                                           1,61 s
+200 lines (21 KB)
+  WinXMerge   ██                                               0.39 s
+  tkdiff-next ██                                               0.52 s
+  kdiff3      ██                                               0.51 s
+  Meld        ██████                                           1.52 s
 
-5 000 lignes (850 Ko)
-  WinXMerge   ███                                              0,68 s
-  tkdiff-next ███████                                          1,65 s
-  kdiff3      ██████████████                                   3,62 s
-  Meld        ██████████████████                               4,47 s
+5,000 lines (850 KB)
+  WinXMerge   ███                                              0.64 s
+  tkdiff-next ██████                                           1.56 s
+  kdiff3      █████████████                                    3.21 s
+  Meld        ████████████████                                 4.03 s
 
-50 000 lignes (2,2 Mo)
-  WinXMerge   █████                                            1,33 s
-  tkdiff-next ████████████████████                             4,95 s
-  kdiff3      ████████████████████████████████████             9,11 s
-  Meld        ██████████████████████████████████████████████  11,46 s
+50,000 lines (2.2 MB)
+  WinXMerge   █████                                            1.18 s
+  tkdiff-next █████████████████████                            5.19 s
+  kdiff3      █████████████████████████████████                8.38 s
+  Meld        ██████████████████████████████████████████████  11.54 s
 ```
 
-| Fichiers | WinXMerge | tkdiff-next | kdiff3 | Meld |
+| Files | WinXMerge | tkdiff-next | kdiff3 | Meld |
 |---|---|---|---|---|
-| 200 lignes (21 Ko) | **0,38 s** | 0,51 s | 0,58 s | 1,61 s |
-| 5 000 lignes (850 Ko) | **0,68 s** | 1,65 s | 3,62 s | 4,47 s |
-| 50 000 lignes (2,2 Mo) | **1,33 s** | 4,95 s | 9,11 s | 11,46 s |
+| 200 lines (21 KB) | **0.39 s** | 0.52 s | 0.51 s | 1.52 s |
+| 5,000 lines (850 KB) | **0.64 s** | 1.56 s | 3.21 s | 4.03 s |
+| 50,000 lines (2.2 MB) | **1.18 s** | 5.19 s | 8.38 s | 11.54 s |
 
-### Mémoire (PSS, en Mo)
+### Memory (PSS, in MB)
 
-| Fichiers | WinXMerge | tkdiff-next | kdiff3 | Meld |
+| Files | WinXMerge | tkdiff-next | kdiff3 | Meld |
 |---|---|---|---|---|
-| 200 lignes | 46 | **19** | 80 | 90 |
-| 5 000 lignes | 54 | **29** | 88 | 101 |
-| 50 000 lignes | 130 | **68** | 123 | 157 |
+| 200 lines (21 KB) | 46 | **20** | 79 | 91 |
+| 5,000 lines (850 KB) | 54 | **30** | 88 | 101 |
+| 50,000 lines (2.2 MB) | 131 | **69** | 123 | 157 |
 
-### Place sur le disque, hors bibliothèques communes
+### Disk space, shared libraries apart
 
-| Logiciel | Taille propre | S'appuie sur |
+| Program | Own size | Relies on |
 |---|---|---|
-| tkdiff-next | **0,95 Mo** | Tcl/Tk (environ 6,5 Mo) |
-| Meld | 3,5 Mo | Python et GTK |
-| kdiff3 | 6 Mo | Qt5 et les bibliothèques KDE |
-| WinXMerge | 58 à 77 Mo (avec ou sans symboles) | Qt5, et environ 7 Go pour le compiler |
+| tkdiff-next | **0.95 MB** | Tcl/Tk (about 6.5 MB) |
+| Meld | 3.5 MB | Python and GTK |
+| kdiff3 | 6 MB | Qt5 and KDE libraries |
+| WinXMerge | 58 to 77 MB (with or without symbols) | Qt5, and about 7 GB to build it |
 
-### Conditions et réserves
+### Conditions and caveats
 
-- Écran virtuel, retour à la ligne actif, fenêtre d'environ 1200 × 800, textes
-  générés au hasard.
-- « Affichage stable » : le processeur est redevenu calme. L'affichage des
-  différences a été contrôlé à l'écran pour les quatre logiciels.
-- La charge de la machine est montée à 8 pendant les gros fichiers. Un passage
-  de contrôle donne le même classement (1,3 / 4,7 / 8,8 / 13,5 s).
-- Meld et kdiff3 tournaient avec un profil neuf et un bus D-Bus privé, ce qui
-  peut différer d'un bureau habituel.
-- Seule l'ouverture est mesurée, pas la fluidité à la frappe ni au défilement.
+- Virtual screen, word wrap on, window of about 1200 x 800, randomly generated
+  text.
+- "Stable" means the processor went quiet again. All four programs were checked
+  on screen to show the differences.
+- Machine left idle; the load average, mostly due to the benchmark itself,
+  peaked at 7.8.
+- Meld and kdiff3 ran with a fresh profile and a private D-Bus session, which
+  may differ from a usual desktop.
+- Only opening is measured, not smoothness while typing or scrolling.
 
-Le script de mesure est dans `bench/`. Il utilise aujourd'hui une autre liste de
-mots que celle des mesures ci-dessus, à longueurs comparables.
+The benchmark script is in `bench/`. It now uses a different word list from the
+one behind these figures, with similar word lengths.
 
 ## Tests
 
